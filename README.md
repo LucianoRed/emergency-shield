@@ -1,2 +1,145 @@
 # emergency-shield
-Apache for simple blocks for jboss
+
+Proxy reverso Apache para bloqueios emergenciais na frente de aplicacoes JBoss no OpenShift.
+
+O `apache_shield.sh` coloca um Apache (`shield`) entre a Route e o Service da aplicacao,
+sem alterar a aplicacao. O Apache:
+
+- bloqueia endpoints administrativos (`jmx-console`, `web-console`, `admin-console`,
+  `invoker`, `jmx-invoker-service`, `status`, `server-status`, `server-info`);
+- bloqueia os metodos `TRACE`, `TRACK`, `CONNECT` e `DEBUG`;
+- repassa todo o resto para o backend original.
+
+As regras ficam em [shield.conf](shield.conf).
+
+## Build da imagem
+
+A imagem tem que ser `linux/amd64`, que e a arquitetura dos nodes do cluster. Em Mac com
+Apple Silicon (arm64) o build padrao gera uma imagem arm64, que nao roda no cluster, entao
+informe a plataforma sempre.
+
+Defina o nome da imagem (troque `<org>` e a tag):
+
+```bash
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
+```
+
+### Docker
+
+```bash
+docker login quay.io
+docker buildx build --platform linux/amd64 --pull -t "$IMAGEM_APACHE_SHIELD" --push .
+```
+
+`--pull` garante que a imagem base mais recente seja usada. `--push` envia direto para o
+registry. Se preferir testar localmente antes, troque `--push` por `--load` e depois rode
+`docker push "$IMAGEM_APACHE_SHIELD"`.
+
+### Podman
+
+```bash
+podman login quay.io
+podman build --platform linux/amd64 --pull=always -t "$IMAGEM_APACHE_SHIELD" .
+podman push "$IMAGEM_APACHE_SHIELD"
+```
+
+### Teste local (opcional)
+
+```bash
+docker run --rm -p 8080:8080 -e BACKEND_URL=http://host.docker.internal:8081 "$IMAGEM_APACHE_SHIELD"
+
+curl -i localhost:8080/__shield_health   # 200 OK
+curl -i localhost:8080/jmx-console       # 403 Blocked by Emergency Shield
+```
+
+Em Mac arm64 a imagem amd64 roda emulada, entao fica mais lenta, mas serve para o teste.
+
+### Vulnerabilidades
+
+O Dockerfile roda `dnf update` no build para aplicar as correcoes que ainda nao estao na
+imagem base `ubi9/httpd-24`. Para pegar novas correcoes, basta rebuildar e publicar uma
+nova tag. CVEs que continuarem aparecendo no Quay depois do rebuild ainda nao tem pacote
+corrigido pela Red Hat.
+
+Se o build falhar com `needs XMB more space on the / filesystem`, falta espaco no Docker:
+limpe imagens antigas (`docker image prune -a`) ou aumente o disco do Docker Desktop.
+
+## Uso do script
+
+### Pre-requisitos
+
+- `oc` logado no cluster, com permissao para criar Deployment/Service e alterar Routes no
+  namespace;
+- `jq`;
+- a imagem publicada e acessivel pelo cluster (se o repositorio no Quay for privado, o
+  namespace precisa de um pull secret).
+
+```bash
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
+```
+
+### Comandos
+
+```bash
+./apache_shield.sh ativar    <rota> [namespace]
+./apache_shield.sh desativar <rota> [namespace]
+./apache_shield.sh status    <rota> [namespace]
+```
+
+Sem `namespace`, o script usa o projeto atual (`oc project -q`). Se o arquivo nao estiver
+executavel, rode `chmod +x apache_shield.sh` ou use `bash apache_shield.sh ...`.
+
+### Ativar
+
+```bash
+./apache_shield.sh ativar minha-app meu-namespace
+```
+
+O script:
+
+1. le a Route e descobre o Service e a porta do backend;
+2. cria um Deployment e um Service `shield-<rota>-<hash>` com o Apache apontando para o
+   backend;
+3. espera o Apache ficar pronto (se nao ficar, para aqui e a Route continua intacta);
+4. altera a Route para apontar para o Apache e guarda a configuracao original na annotation
+   `emergency-shield/original-backend`.
+
+O fluxo fica: `Route -> shield -> Service original`.
+
+Limitacoes (o script recusa nesses casos):
+
+- TLS `passthrough` ou `reencrypt` (so `edge` ou sem TLS);
+- Routes com `alternateBackends`;
+- Route que ja tem um shield ativo;
+- Deployment ou Service do shield que ja existem de uma tentativa anterior: remova-os
+  antes (`oc delete deployment,svc -l app=shield-...`).
+
+### Status
+
+```bash
+./apache_shield.sh status minha-app meu-namespace
+```
+
+Mostra se o shield esta ativo, a configuracao original guardada e os pods do Apache.
+
+### Desativar
+
+```bash
+./apache_shield.sh desativar minha-app meu-namespace
+```
+
+O script devolve a Route para o Service e a porta originais, espera 30 segundos para os
+routers convergirem e depois remove o Deployment e o Service do Apache.
+
+Se a Route tiver sido alterada por fora depois da ativacao, o script nao faz o rollback
+automatico. Nesse caso, confira a annotation `emergency-shield/original-backend` e
+restaure a Route manualmente.
+
+### Variaveis opcionais
+
+| Variavel                 | Padrao | Uso                                              |
+|--------------------------|--------|--------------------------------------------------|
+| `IMAGEM_APACHE_SHIELD`   | -      | Imagem do Apache (obrigatoria para `ativar`)     |
+| `REPLICAS_APACHE_SHIELD` | `2`    | Replicas do Apache                               |
+| `TIMEOUT_APACHE_SHIELD`  | `180s` | Tempo maximo de espera pelo rollout              |
+| `SHIELD_DRAIN_SECONDS`   | `30`   | Espera entre restaurar a Route e remover o Apache |
