@@ -12,6 +12,10 @@ RUN dnf -y update --nodocs --setopt=install_weak_deps=0 && \
 
 COPY shield.conf /etc/httpd/conf.d/00-shield.conf
 
+# Nao carrega mod_http2 / mod_proxy_http2: o shield so usa HTTP/1.1.
+RUN rm -f /etc/httpd/conf.modules.d/10-h2.conf \
+          /etc/httpd/conf.modules.d/10-proxy_h2.conf
+
 RUN chmod 644 /etc/httpd/conf.d/00-shield.conf && \
     echo "OK" > /var/www/html/shield-health.txt
 

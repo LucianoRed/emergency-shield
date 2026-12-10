@@ -8,6 +8,7 @@ sem alterar a aplicacao. O Apache:
 - bloqueia endpoints administrativos (`jmx-console`, `web-console`, `admin-console`,
   `invoker`, `jmx-invoker-service`, `status`, `server-status`, `server-info`);
 - bloqueia os metodos `TRACE`, `TRACK`, `CONNECT` e `DEBUG`;
+- aceita somente HTTP/1.1 (`mod_http2` nao e carregado);
 - repassa todo o resto para o backend original.
 
 As regras ficam em [shield.conf](shield.conf).
