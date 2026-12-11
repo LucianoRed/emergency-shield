@@ -22,7 +22,7 @@ informe a plataforma sempre.
 Defina o nome da imagem (troque `<org>` e a tag):
 
 ```bash
-export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.3
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.4
 ```
 
 ### Docker
@@ -76,7 +76,7 @@ limpe imagens antigas (`docker image prune -a`) ou aumente o disco do Docker Des
   namespace precisa de um pull secret).
 
 ```bash
-export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.3
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.4
 ```
 
 ### Comandos
@@ -172,7 +172,7 @@ oc create configmap emergency-shield-extra -n meu-namespace \
   --from-file=10-generico.conf=openshift/extra-block.conf \
   --from-file=20-app-vulneravel.conf=openshift/exemplos/app-vulneravel.conf
 
-export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.3
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.4
 export CONFIGMAP_EXTRA_SHIELD=emergency-shield-extra
 ./apache_shield.sh ativar minha-app meu-namespace
 ```
@@ -223,7 +223,7 @@ curl -i http://localhost:8080/actuator/env    # 403
 
 - **Sem `CONFIGMAP_EXTRA_SHIELD`** o script funciona como antes: gera o mesmo
   Deployment da versao anterior, com qualquer imagem.
-- **Com `CONFIGMAP_EXTRA_SHIELD`** e preciso a imagem 1.3 ou mais nova (que tem
+- **Com `CONFIGMAP_EXTRA_SHIELD`** e preciso a imagem 1.4 ou mais nova (que tem
   o `IncludeOptional /etc/httpd/shield.d/*.conf`). Com imagem antiga o pod
   subiria sem as regras; por isso o `ativar` confere no Apache, via
   `oc exec ... httpd -D DUMP_INCLUDES`, se cada chave foi carregada, e para

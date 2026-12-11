@@ -279,7 +279,7 @@ EOF
 
     ok "Apache disponivel"
 
-    # Imagem anterior a 1.3 nao inclui /etc/httpd/shield.d/: o pod sobe, mas
+    # Imagem anterior a 1.4 nao inclui /etc/httpd/shield.d/: o pod sobe, mas
     # sem as regras do ConfigMap. Confere no proprio Apache antes de trocar
     # a Route.
 
