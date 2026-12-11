@@ -21,6 +21,12 @@ RUN rm -f /etc/httpd/conf.modules.d/10-h2.conf \
 # ignorando o bloqueio de metodos (TRACE/TRACK) nesse caminho.
 RUN rm -f /etc/httpd/conf.d/welcome.conf
 
+# O s2i ajusta httpd.conf em tempo de execucao (config_non_privileged usa
+# sed -i em /etc/httpd/conf/httpd.conf). Sem escrita no diretorio o pod morre
+# com "sed: couldn't open temporary file ... Permission denied", o que acontece
+# quando a imagem base vem com /etc/httpd/conf em 755 root:root.
+RUN fix-permissions /etc/httpd
+
 RUN chmod 644 /etc/httpd/conf.d/00-shield.conf && \
     echo "OK" > /var/www/html/shield-health.txt
 
