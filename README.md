@@ -149,21 +149,28 @@ restaure a Route manualmente.
 ### Bloqueios adicionais por ConfigMap
 
 O `00-shield.conf` da imagem cobre console de middleware e metodos perigosos.
-Caminhos novos entram por um ConfigMap, **sem rebuild da imagem**: ele e montado
-em `/etc/httpd/conf.d/10-extra.conf` por `subPath`, entao o arquivo da imagem
-continua intacto e o conjunto extra pode ser removido so apagando o ConfigMap.
+Regras novas entram por um ConfigMap, **sem rebuild da imagem**. Ele e montado
+em `/etc/httpd/shield.d/` e **toda chave terminada em `.conf`** e incluida antes
+do proxy reverso, em ordem alfabetica. Assim da para juntar regras genericas e
+regras especificas da aplicacao no mesmo ConfigMap. Apagar o ConfigMap (e
+recriar o shield) devolve o conjunto de regras original.
 
-As regras prontas ficam em [openshift/extra-block.conf](openshift/extra-block.conf)
-e cobrem, entre outros: `actuator`, `env`, `heapdump`, `jolokia`, `hawtio`,
-`management`, `WEB-INF`, `META-INF`, `manager`, `host-manager`, `.git`, `.env`,
-`.htpasswd` e backups (`*.bak`, `*.sql`, `*.zip`). Tambem removem o cabecalho
-`Proxy` (CVE-2016-5387, httpoxy) antes de repassar ao backend. Ajuste o arquivo
-para a aplicacao antes de aplicar: regra que pega caminho legitimo bloqueia
-funcionalidade.
+Os arquivos podem usar `mod_rewrite` (caminhos), `mod_headers` (cabecalhos) e
+`mod_security` (parametros de query string e de corpo de POST, ja decodificados
+como a aplicacao os ve). O mod_security ja vem carregado na imagem, sem CRS.
+
+| Arquivo | Para que serve |
+|---|---|
+| [openshift/extra-block.conf](openshift/extra-block.conf) | Regras genericas: `actuator`, `WEB-INF`, `META-INF`, `manager`, `.git`, `.env`, backups (`*.bak`, `*.sql`, `*.zip`...), httpoxy |
+| [openshift/exemplos/app-vulneravel.conf](openshift/exemplos/app-vulneravel.conf) | Exemplo de regras feitas a partir de um relatorio de pentest: SQL injection no login e na busca, command injection, path traversal, bypass de admin, `/icons/` e cabecalhos de seguranca |
+
+Ajuste os arquivos para a aplicacao antes de aplicar: regra que pega caminho ou
+parametro legitimo bloqueia funcionalidade.
 
 ```bash
 oc create configmap emergency-shield-extra -n meu-namespace \
-  --from-file=extra-block.conf=openshift/extra-block.conf
+  --from-file=10-generico.conf=openshift/extra-block.conf \
+  --from-file=20-app-vulneravel.conf=openshift/exemplos/app-vulneravel.conf
 
 export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
 export CONFIGMAP_EXTRA_SHIELD=emergency-shield-extra
@@ -173,17 +180,21 @@ export CONFIGMAP_EXTRA_SHIELD=emergency-shield-extra
 Conferir depois:
 
 ```bash
-./apache_shield.sh status minha-app meu-namespace   # mostra o ConfigMap em uso
-curl -i https://<rota>/actuator/env                   # 403 Blocked by Emergency Shield
+./apache_shield.sh status minha-app meu-namespace     # mostra o ConfigMap em uso
+curl -i https://<rota>/actuator/env                     # 403 Blocked by Emergency Shield
+curl -i "https://<rota>/?p=busca&q=%27"                 # 403 (exemplo app-vulneravel)
+oc logs deploy/shield-minha-app-<hash> | grep ModSecurity   # qual regra bloqueou
 ```
 
 Para mudar as regras sem recriar o shield, edite o ConfigMap e reinicie o
-Deployment do Apache:
+Deployment do Apache. O Apache so le a configuracao ao iniciar, e um erro de
+sintaxe faz o pod novo nao ficar pronto (os antigos continuam atendendo):
 
 ```bash
 oc edit configmap emergency-shield-extra -n meu-namespace
 oc rollout restart deployment/shield-minha-app-<hash> -n meu-namespace
+oc rollout status deployment/shield-minha-app-<hash> -n meu-namespace
 ```
 
-Se o ConfigMap for informado e nao existir (ou nao tiver a chave
-`extra-block.conf`), o `ativar` para antes de criar qualquer recurso.
+Se o ConfigMap for informado e nao existir (ou nao tiver nenhuma chave `*.conf`
+com conteudo), o `ativar` para antes de criar qualquer recurso.

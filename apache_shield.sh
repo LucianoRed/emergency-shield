@@ -123,30 +123,33 @@ ativar() {
 
     BACKEND_URL="http://${BACKEND}:${PORT}"
 
-    # ConfigMap opcional com bloqueios extras. Entra montado em
-    # /etc/httpd/conf.d/10-extra.conf (subPath), o que preserva o 00-shield.conf
-    # da imagem e permite bloquear caminhos novos sem rebuild.
+    # ConfigMap opcional com bloqueios extras. Cada chave terminada em .conf
+    # vira um arquivo em /etc/httpd/shield.d/, incluido pelo 00-shield.conf
+    # antes do proxy reverso (em ordem alfabetica). Assim da para juntar regras
+    # genericas e regras da aplicacao no mesmo ConfigMap, sem rebuild.
 
     EXTRA_CM="${CONFIGMAP_EXTRA_SHIELD:-}"
-    EXTRA_KEY="extra-block.conf"
     EXTRA_MOUNT=""
     EXTRA_VOLUME=""
 
     if [[ -n "$EXTRA_CM" ]]; then
 
-        k get configmap "$EXTRA_CM" >/dev/null 2>&1 ||
+        EXTRA_JSON=$(k get configmap "$EXTRA_CM" -o json 2>/dev/null) ||
             erro "ConfigMap $EXTRA_CM nao encontrado"
 
-        k get configmap "$EXTRA_CM" \
-            -o go-template="{{ index .data \"$EXTRA_KEY\" }}" 2>/dev/null |
-            grep -q . ||
-            erro "ConfigMap $EXTRA_CM nao tem a chave $EXTRA_KEY"
+        EXTRA_KEYS=$(jq -r '
+            .data // {} | to_entries[] |
+            select((.key | endswith(".conf")) and (.value | length > 0)) |
+            .key
+        ' <<< "$EXTRA_JSON")
+
+        [[ -n "$EXTRA_KEYS" ]] ||
+            erro "ConfigMap $EXTRA_CM nao tem nenhuma chave *.conf com conteudo"
 
         EXTRA_MOUNT=$(printf '%s\n' \
             "        volumeMounts:" \
             "        - name: extra-conf" \
-            "          mountPath: /etc/httpd/conf.d/10-extra.conf" \
-            "          subPath: $EXTRA_KEY" \
+            "          mountPath: /etc/httpd/shield.d" \
             "          readOnly: true")
 
         EXTRA_VOLUME=$(printf '%s\n' \
@@ -171,6 +174,12 @@ ativar() {
     info "Imagem:      $IMAGEM_APACHE_SHIELD"
     info "Replicas:    $REPLICAS"
     info "Extra:       ${EXTRA_CM:-nenhum}"
+
+    if [[ -n "$EXTRA_CM" ]]; then
+        while read -r chave; do
+            info "             - $chave"
+        done <<< "$EXTRA_KEYS"
+    fi
 
     # Nao sobrescrever recursos preexistentes.
 
