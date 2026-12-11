@@ -16,6 +16,11 @@ COPY shield.conf /etc/httpd/conf.d/00-shield.conf
 RUN rm -f /etc/httpd/conf.modules.d/10-h2.conf \
           /etc/httpd/conf.modules.d/10-proxy_h2.conf
 
+# Remove a pagina de boas-vindas do httpd: o <LocationMatch "^/+$"> dela
+# sequestra a URL raiz, servindo o "Test Page" 200 no lugar do proxy e
+# ignorando o bloqueio de metodos (TRACE/TRACK) nesse caminho.
+RUN rm -f /etc/httpd/conf.d/welcome.conf
+
 RUN chmod 644 /etc/httpd/conf.d/00-shield.conf && \
     echo "OK" > /var/www/html/shield-health.txt
 
