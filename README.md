@@ -219,6 +219,62 @@ docker run --rm -p 8080:8080 -e BACKEND_URL=http://host.docker.internal:8081 \
 curl -i http://localhost:8080/actuator/env    # 403
 ```
 
+#### Gerando as regras com IA
+
+O [openshift/exemplos/app-vulneravel.conf](openshift/exemplos/app-vulneravel.conf)
+foi gerado assim: um assistente de IA (Claude, por exemplo) recebe o relatorio
+de pentest e devolve o arquivo `.conf`. O prompt abaixo ja traz as restricoes do
+shield e os erros que costumam aparecer. Copie, cole o relatorio no final e
+revise o resultado antes de aplicar: a IA nao conhece o trafego legitimo da sua
+aplicacao, e regra errada bloqueia usuario de verdade.
+
+```text
+Voce vai escrever regras de bloqueio de emergencia para o Emergency Shield, um
+Apache 2.4.62 (UBI 9) usado como proxy reverso na frente de uma aplicacao
+vulneravel no OpenShift. O objetivo e segurar a exploracao dos achados do
+pentest abaixo ate o codigo ser corrigido, sem quebrar o uso normal da
+aplicacao.
+
+Ambiente:
+- O arquivo sera montado por ConfigMap em /etc/httpd/shield.d/ e incluido
+  antes do ProxyPass "/". Voce pode usar mod_rewrite, mod_headers e
+  mod_security 2.9 (ja carregado, SecRuleEngine On, SecRequestBodyAccess On,
+  sem CRS).
+- A imagem ja bloqueia TRACE/TRACK/CONNECT/DEBUG, consoles JBoss
+  (jmx-console, web-console, admin-console, invoker, status, server-status) e
+  remove Server/X-Powered-By do backend. Nao repita isso.
+- Bloqueio deve devolver 403 (o ErrorDocument da imagem cuida da mensagem).
+
+Regras de escrita:
+- Parametros (query string ou corpo de POST): use SecRule do mod_security,
+  phase:2, porque ele decodifica nomes e valores como a aplicacao. Nao use
+  mod_rewrite em QUERY_STRING para isso.
+- Prefira lista do que e permitido (!@rx ^[...]$) a lista do que e proibido.
+  Em valores que entram entre aspas no SQL, bloqueie aspa simples e barra
+  invertida.
+- Alvo por nome de parametro: ARGS:/^\s*nome(?:\[.*)?$/ (aceita "nome[]" e
+  espacos, que PHP e outras linguagens normalizam). Nunca use "|" dentro da
+  regex do alvo: o mod_security usa "|" para separar alvos.
+- Caminhos: RewriteRule "<regex>" - [F,L,NC], terminando em ([/;]|$).
+- IDs de regra unicos na faixa <escolha uma faixa, ex.: 10200-10299>.
+- Comente cada bloco citando o achado que ele mitiga.
+
+Entrega:
+1. Um unico arquivo .conf, pronto para o ConfigMap.
+2. Lista dos achados que NAO podem ser mitigados no proxy (ex.: IDOR,
+   falha de autorizacao que depende da sessao) e o porque. Se fizer sentido,
+   inclua uma regra comentada que desliga a funcionalidade afetada.
+3. Comandos curl para testar: cada PoC do relatorio deve dar 403 e o uso
+   normal de cada funcionalidade deve continuar 200.
+
+Relatorio do pentest:
+
+<inclua a analise do seu pentest aqui>
+```
+
+Com o arquivo gerado, siga o teste local do passo 5 acima e so depois crie o
+ConfigMap.
+
 #### Compatibilidade
 
 - **Sem `CONFIGMAP_EXTRA_SHIELD`** o script funciona como antes: gera o mesmo
