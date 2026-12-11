@@ -279,6 +279,24 @@ EOF
 
     ok "Apache disponivel"
 
+    # Imagem anterior a 1.3 nao inclui /etc/httpd/shield.d/: o pod sobe, mas
+    # sem as regras do ConfigMap. Confere no proprio Apache antes de trocar
+    # a Route.
+
+    if [[ -n "$EXTRA_CM" ]]; then
+
+        INCLUDES=$(k exec deployment/"$SHIELD" -- \
+            httpd -t -D DUMP_INCLUDES 2>/dev/null) ||
+            erro "Nao foi possivel conferir as regras extras no pod. Route original preservada. Recursos mantidos para diagnostico."
+
+        while read -r chave; do
+            grep -qF "/etc/httpd/shield.d/$chave" <<< "$INCLUDES" ||
+                erro "Apache nao carregou $chave. A imagem $IMAGEM_APACHE_SHIELD suporta CONFIGMAP_EXTRA_SHIELD? Route original preservada. Recursos mantidos para diagnostico."
+        done <<< "$EXTRA_KEYS"
+
+        ok "Regras extras carregadas"
+    fi
+
     # Guarda o backend original e altera a Route
     # na mesma operacao da API.
     # resourceVersion evita sobrescrever alteracoes concorrentes.

@@ -22,7 +22,7 @@ informe a plataforma sempre.
 Defina o nome da imagem (troque `<org>` e a tag):
 
 ```bash
-export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.3
 ```
 
 ### Docker
@@ -76,7 +76,7 @@ limpe imagens antigas (`docker image prune -a`) ou aumente o disco do Docker Des
   namespace precisa de um pull secret).
 
 ```bash
-export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.3
 ```
 
 ### Comandos
@@ -172,7 +172,7 @@ oc create configmap emergency-shield-extra -n meu-namespace \
   --from-file=10-generico.conf=openshift/extra-block.conf \
   --from-file=20-app-vulneravel.conf=openshift/exemplos/app-vulneravel.conf
 
-export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.3
 export CONFIGMAP_EXTRA_SHIELD=emergency-shield-extra
 ./apache_shield.sh ativar minha-app meu-namespace
 ```
@@ -198,3 +198,36 @@ oc rollout status deployment/shield-minha-app-<hash> -n meu-namespace
 
 Se o ConfigMap for informado e nao existir (ou nao tiver nenhuma chave `*.conf`
 com conteudo), o `ativar` para antes de criar qualquer recurso.
+
+#### Escrevendo regras novas
+
+1. Parta do achado: caminho (`/actuator`, `/icons/`) ou parametro (`?host=`,
+   campo de formulario).
+2. Caminho: `RewriteRule "<regex>" - [F,L,NC]`. Termine a regex em
+   `([/;]|$)` para pegar tambem `;x` e subcaminhos.
+3. Parametro: `SecRule ARGS:/^\s*nome(?:\[.*)?$/ "!@rx ^<valores permitidos>$" "id:<id>,phase:2,t:none,deny,status:403,log,msg:'...'"`.
+   Prefira lista do que e permitido a lista do que e proibido. Nao use `|`
+   dentro da regex do alvo: o mod_security usa `|` para separar alvos.
+4. Use IDs unicos entre todos os arquivos do ConfigMap (o exemplo usa
+   10100-10199).
+5. Teste localmente antes de aplicar, montando os arquivos no lugar do ConfigMap:
+
+```bash
+mkdir -p /tmp/shield.d && cp openshift/extra-block.conf /tmp/shield.d/10-generico.conf
+docker run --rm -p 8080:8080 -e BACKEND_URL=http://host.docker.internal:8081 \
+  -v /tmp/shield.d:/etc/httpd/shield.d:ro "$IMAGEM_APACHE_SHIELD"
+curl -i http://localhost:8080/actuator/env    # 403
+```
+
+#### Compatibilidade
+
+- **Sem `CONFIGMAP_EXTRA_SHIELD`** o script funciona como antes: gera o mesmo
+  Deployment da versao anterior, com qualquer imagem.
+- **Com `CONFIGMAP_EXTRA_SHIELD`** e preciso a imagem 1.3 ou mais nova (que tem
+  o `IncludeOptional /etc/httpd/shield.d/*.conf`). Com imagem antiga o pod
+  subiria sem as regras; por isso o `ativar` confere no Apache, via
+  `oc exec ... httpd -D DUMP_INCLUDES`, se cada chave foi carregada, e para
+  sem trocar a Route se nao foi. O usuario precisa de permissao de `exec` no
+  namespace.
+- Um ConfigMap com uma unica chave `extra-block.conf` (formato da primeira
+  versao deste recurso) continua valido.
