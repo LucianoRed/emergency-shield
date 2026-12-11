@@ -123,6 +123,39 @@ ativar() {
 
     BACKEND_URL="http://${BACKEND}:${PORT}"
 
+    # ConfigMap opcional com bloqueios extras. Entra montado em
+    # /etc/httpd/conf.d/10-extra.conf (subPath), o que preserva o 00-shield.conf
+    # da imagem e permite bloquear caminhos novos sem rebuild.
+
+    EXTRA_CM="${CONFIGMAP_EXTRA_SHIELD:-}"
+    EXTRA_KEY="extra-block.conf"
+    EXTRA_MOUNT=""
+    EXTRA_VOLUME=""
+
+    if [[ -n "$EXTRA_CM" ]]; then
+
+        k get configmap "$EXTRA_CM" >/dev/null 2>&1 ||
+            erro "ConfigMap $EXTRA_CM nao encontrado"
+
+        k get configmap "$EXTRA_CM" \
+            -o go-template="{{ index .data \"$EXTRA_KEY\" }}" 2>/dev/null |
+            grep -q . ||
+            erro "ConfigMap $EXTRA_CM nao tem a chave $EXTRA_KEY"
+
+        EXTRA_MOUNT=$(printf '%s\n' \
+            "        volumeMounts:" \
+            "        - name: extra-conf" \
+            "          mountPath: /etc/httpd/conf.d/10-extra.conf" \
+            "          subPath: $EXTRA_KEY" \
+            "          readOnly: true")
+
+        EXTRA_VOLUME=$(printf '%s\n' \
+            "      volumes:" \
+            "      - name: extra-conf" \
+            "        configMap:" \
+            "          name: $EXTRA_CM")
+    fi
+
     ORIGINAL=$(jq -c '{
         to: .spec.to,
         port: (.spec.port // null)
@@ -137,6 +170,7 @@ ativar() {
     info "Shield:      $SHIELD"
     info "Imagem:      $IMAGEM_APACHE_SHIELD"
     info "Replicas:    $REPLICAS"
+    info "Extra:       ${EXTRA_CM:-nenhum}"
 
     # Nao sobrescrever recursos preexistentes.
 
@@ -195,6 +229,7 @@ spec:
           limits:
             cpu: 500m
             memory: 256Mi
+${EXTRA_MOUNT}
         readinessProbe:
           httpGet:
             path: /__shield_health
@@ -207,6 +242,7 @@ spec:
             port: http
           initialDelaySeconds: 10
           periodSeconds: 10
+${EXTRA_VOLUME}
 ---
 apiVersion: v1
 kind: Service
@@ -358,6 +394,16 @@ status() {
         echo
         k get deployment,svc,pods \
             -l "app=$SHIELD"
+
+        EXTRA_ATUAL=$(k get deployment "$SHIELD" \
+            -o jsonpath='{.spec.template.spec.volumes[?(@.name=="extra-conf")].configMap.name}' \
+            2>/dev/null || true)
+
+        if [[ -n "$EXTRA_ATUAL" ]]; then
+            echo "Bloqueios extras: ConfigMap $EXTRA_ATUAL"
+        else
+            echo "Bloqueios extras: nenhum"
+        fi
 
     elif [[ -n "$BACKUP" ]]; then
 

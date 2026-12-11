@@ -144,3 +144,46 @@ restaure a Route manualmente.
 | `REPLICAS_APACHE_SHIELD` | `2`    | Replicas do Apache                               |
 | `TIMEOUT_APACHE_SHIELD`  | `180s` | Tempo maximo de espera pelo rollout              |
 | `SHIELD_DRAIN_SECONDS`   | `30`   | Espera entre restaurar a Route e remover o Apache |
+| `CONFIGMAP_EXTRA_SHIELD` | -      | ConfigMap com bloqueios extras (ver abaixo)      |
+
+### Bloqueios adicionais por ConfigMap
+
+O `00-shield.conf` da imagem cobre console de middleware e metodos perigosos.
+Caminhos novos entram por um ConfigMap, **sem rebuild da imagem**: ele e montado
+em `/etc/httpd/conf.d/10-extra.conf` por `subPath`, entao o arquivo da imagem
+continua intacto e o conjunto extra pode ser removido so apagando o ConfigMap.
+
+As regras prontas ficam em [openshift/extra-block.conf](openshift/extra-block.conf)
+e cobrem, entre outros: `actuator`, `env`, `heapdump`, `jolokia`, `hawtio`,
+`management`, `WEB-INF`, `META-INF`, `manager`, `host-manager`, `.git`, `.env`,
+`.htpasswd` e backups (`*.bak`, `*.sql`, `*.zip`). Tambem removem o cabecalho
+`Proxy` (CVE-2016-5387, httpoxy) antes de repassar ao backend. Ajuste o arquivo
+para a aplicacao antes de aplicar: regra que pega caminho legitimo bloqueia
+funcionalidade.
+
+```bash
+oc create configmap emergency-shield-extra -n meu-namespace \
+  --from-file=extra-block.conf=openshift/extra-block.conf
+
+export IMAGEM_APACHE_SHIELD=quay.io/<org>/emergency-shield:1.2
+export CONFIGMAP_EXTRA_SHIELD=emergency-shield-extra
+./apache_shield.sh ativar minha-app meu-namespace
+```
+
+Conferir depois:
+
+```bash
+./apache_shield.sh status minha-app meu-namespace   # mostra o ConfigMap em uso
+curl -i https://<rota>/actuator/env                   # 403 Blocked by Emergency Shield
+```
+
+Para mudar as regras sem recriar o shield, edite o ConfigMap e reinicie o
+Deployment do Apache:
+
+```bash
+oc edit configmap emergency-shield-extra -n meu-namespace
+oc rollout restart deployment/shield-minha-app-<hash> -n meu-namespace
+```
+
+Se o ConfigMap for informado e nao existir (ou nao tiver a chave
+`extra-block.conf`), o `ativar` para antes de criar qualquer recurso.
